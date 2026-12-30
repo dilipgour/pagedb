@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	_ "os"
+	"path/filepath"
 	path "path/filepath"
 	"testing"
 )
@@ -19,14 +22,60 @@ func TestHeaderOnly(t *testing.T) {
 	}
 }
 
+func TestPageRecord(t *testing.T) {
+	page := bytes.Repeat([]byte{'a'}, 4096)
+	rec, err := newPageRecord(1, 300, page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.payload) != 4104 {
+		t.Fatalf("len %d", len(rec.payload))
+	}
+	if got := binary.LittleEndian.Uint64(rec.payload[:8]); got != 300 {
+		t.Fatalf("pageID %d", got)
+	}
+}
+
+func TestCommitRecord(t *testing.T) {
+	filePath := path.Join(t.TempDir(), "test.wal")
+	writer := NewWriter(filePath)
+	defer writer.close()
+
+	for i := 1; i < 3; i++ {
+		page := bytes.Repeat([]byte{'a'}, 4096)
+		rec, _ := newPageRecord(uint64(i), 300, page)
+		writer.Write(rec)
+	}
+	rec := newCommitRecord(3)
+	writer.Write(rec)
+
+	file, err := os.Open(filePath)
+
+	if err != nil {
+		panic(err)
+	}
+	defer file.Close()
+
+	for {
+		record, err := decode(file)
+
+		if errors.Is(err, io.EOF) {
+			break
+
+		}
+		fmt.Println(record.LSN)
+	}
+
+}
+
 func TestContent(t *testing.T) {
 
 	filepath := path.Join(t.TempDir(), "test.wal")
 
 	file := NewWriter(filepath)
+	page := bytes.Repeat([]byte{'a'}, 4096)
 
-	data := encode("set", "dilip")
-
+	data, _ := newPageRecord(1, 300, page)
 	payload, _ := file.Write(data)
 
 	defer file.close()
@@ -64,8 +113,9 @@ func TestByteFlip(t *testing.T) {
 
 	file := NewWriter(filepath)
 	defer file.close()
+	page := bytes.Repeat([]byte{'a'}, 4096)
 
-	data := encode("set", "dilip")
+	data, _ := newPageRecord(1, 300, page)
 
 	file.Write(data)
 
@@ -91,4 +141,66 @@ func TestEOF(t *testing.T) {
 	}
 
 	// fmt.Println(content)
+}
+
+func TestRecover(t *testing.T) {
+	const ps = 4096
+	dir := t.TempDir()
+	walPath := path.Join(dir, "test.wal")
+
+	w := NewWriter(walPath)
+	defer w.close()
+
+	write := func(r record) {
+		if _, err := w.Write(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page := func(lsn, id uint64, c byte) record {
+		r, err := newPageRecord(lsn, id, bytes.Repeat([]byte{c}, ps))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	write(page(1, 3, 'a'))
+	write(newCommitRecord(2))
+	write(page(3, 5, 'b'))
+	write(newCommitRecord(4))
+	write(page(5, 9, 'c')) // no commit
+
+	wal, err := os.Open(walPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wal.Close()
+
+	data, err := os.OpenFile(filepath.Join(dir, "data.db"), os.O_CREATE|os.O_RDWR, 0644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer data.Close()
+
+	if err := recoverWal(wal, data); err != nil {
+		t.Fatal(err)
+	}
+
+	info, err := data.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != 6*ps {
+		t.Fatalf("size: want %d, got %d", 6*ps, info.Size())
+	}
+
+	for id, c := range map[int64]byte{3: 'a', 5: 'b'} {
+		got := make([]byte, ps)
+		if _, err := data.ReadAt(got, id*ps); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, bytes.Repeat([]byte{c}, ps)) {
+			t.Fatalf("page %d mismatch", id)
+		}
+	}
 }

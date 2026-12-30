@@ -7,11 +7,21 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
-
 	"os"
 )
 
 var ErrChecksum = errors.New("invalid checksum")
+var ErrInvalidSize = errors.New("invalid size of payload")
+var ErrInvalidPageLength = fmt.Errorf("invalid length expected %d", PAGE_SIZE)
+
+const PAGE_SIZE int = 4096
+
+type Type byte
+
+const (
+	pageType Type = iota + 1
+	commitType
+)
 
 type Writter struct {
 	file *os.File
@@ -25,7 +35,7 @@ type record struct {
 	payload []byte
 }
 
-// | crc32 (4) | length (4) | LSN (8) | type (1) | payload |
+// | crc32 (4) | length (4) | LSN (8) | type (1) | id+ payload |
 
 func NewWriter(filepath string) *Writter {
 	file, err := os.OpenFile(filepath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
@@ -43,17 +53,7 @@ func (w *Writter) close() error {
 
 func (w *Writter) Write(payload record) (record, error) {
 
-	// fmt.Printf("%+v", payload)
-
 	var buf bytes.Buffer
-
-	// err := binary.Write(&buf, binary.LittleEndian, payload)
-
-	// | crc32 (4) | length (4) | LSN (8) | type (1) | payload |
-
-	// if err := binary.Write(&buf, binary.LittleEndian, payload.crc32); err != nil {
-	// 	return err
-	// }
 
 	if err := binary.Write(&buf, binary.LittleEndian, payload.length); err != nil {
 		return record{}, err
@@ -107,31 +107,6 @@ func tou64(val []byte) uint64 {
 
 }
 
-func encode(_type string, payload string) record {
-	// checksum := crc32.ChecksumIEEE([]byte(payload))
-
-	switch _type {
-	case "set":
-		return record{
-			// crc32:   checksum,
-			length:  uint32(len(payload)),
-			_type:   1,
-			payload: []byte(payload),
-			LSN:     42}
-	case "get":
-		return record{
-			// crc32:   checksum,
-			length:  uint32(len(payload)),
-			_type:   2,
-			payload: []byte(payload),
-			LSN:     42}
-
-	}
-
-	return record{} //will never reach here
-
-}
-
 func decode(reader io.Reader) (record, error) {
 	header := make([]byte, 17)
 
@@ -144,16 +119,13 @@ func decode(reader io.Reader) (record, error) {
 	fmt.Println(header)
 	checkSum := header[:4]
 	length := header[4:8]
+
 	if tou32(length) > 4104 {
-		return record{}, errors.New("invalid length ")
+		return record{}, ErrInvalidPageLength
 	}
 
 	lsn := header[8:16]
 	_type := header[16:17]
-	// fmt.Println(checkSum)
-	// fmt.Println(length)
-	// fmt.Println(lsn)
-	// fmt.Println(_type)
 
 	content := make([]byte, tou32(length))
 
@@ -186,6 +158,71 @@ func decode(reader io.Reader) (record, error) {
 	}
 
 	return data, nil
+
+}
+
+func newPageRecord(lsn, pageID uint64, page []byte) (record, error) {
+
+	if len(page) != PAGE_SIZE {
+		return record{}, ErrInvalidSize
+	}
+
+	out := make([]byte, 8+len(page))
+
+	binary.LittleEndian.PutUint64(out[:8], pageID)
+
+	copy(out[8:], page)
+
+	return record{
+		length:  uint32(len(out)),
+		_type:   byte(pageType),
+		LSN:     lsn,
+		payload: out,
+	}, nil
+}
+
+func newCommitRecord(lsn uint64) record {
+
+	return record{
+		LSN:   lsn,
+		_type: byte(commitType),
+	}
+}
+
+func recoverWal(wal io.Reader, data *os.File) error {
+
+	var temp [][]byte
+
+	for {
+		rec, err := decode(wal)
+		if err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, ErrChecksum) {
+				break
+			}
+			return err
+
+		}
+
+		switch rec._type {
+		case byte(pageType):
+			page := rec.payload
+			temp = append(temp, page)
+		case byte(commitType):
+			for _, page := range temp {
+				pageId := tou64(page[:8])
+				offset := pageId * 4096
+				_, err := data.WriteAt(page[8:], int64(offset))
+
+				if err != nil {
+					return fmt.Errorf("could not write to data file because of %v", err)
+				}
+			}
+			temp = nil
+
+		}
+
+	}
+	return data.Sync()
 
 }
 
