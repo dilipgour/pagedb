@@ -33,15 +33,14 @@ go test -v
 
 ## Known limitations
 
-- The WAL is not truncated after recovery, so records appended after a damaged tail cannot be recovered.
-- An invalid record length returns an error instead of being treated as a damaged tail.
+
 - LSNs are assigned by the caller.
 
 ## Roadmap
 
 - [x] WAL record encoding with checksums
 - [x] Crash recovery
-- [ ] WAL checkpoint and truncation
+- [x] WAL checkpoint and truncation
 - [ ] Page layout and B+tree
 - [ ] Get, Set, Delete, range scan
 - [ ] Transactions / MVCC

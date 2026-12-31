@@ -12,7 +12,7 @@ import (
 
 var ErrChecksum = errors.New("invalid checksum")
 var ErrInvalidSize = errors.New("invalid size of payload")
-var ErrInvalidPageLength = fmt.Errorf("invalid length expected %d", PAGE_SIZE)
+var ErrInvalidPageLength = fmt.Errorf("invalid length expected 4096")
 
 const PAGE_SIZE int = 4096
 
@@ -189,6 +189,35 @@ func newCommitRecord(lsn uint64) record {
 	}
 }
 
+func openAndRecover(filepath string, data *os.File) error {
+
+	file, err := os.OpenFile(filepath, os.O_CREATE|os.O_RDWR, 0644)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	err = recoverWal(file, data)
+
+	if err != nil {
+		return err
+	}
+
+	err = data.Sync()
+
+	if err != nil {
+		return err
+	}
+
+	err = file.Truncate(0)
+
+	if err != nil {
+		return err
+	}
+
+	return file.Sync()
+
+}
+
 func recoverWal(wal io.Reader, data *os.File) error {
 
 	var temp [][]byte
@@ -196,7 +225,7 @@ func recoverWal(wal io.Reader, data *os.File) error {
 	for {
 		rec, err := decode(wal)
 		if err != nil {
-			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, ErrChecksum) {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, ErrChecksum) || errors.Is(err, ErrInvalidPageLength) {
 				break
 			}
 			return err
@@ -222,7 +251,7 @@ func recoverWal(wal io.Reader, data *os.File) error {
 		}
 
 	}
-	return data.Sync()
+	return nil
 
 }
 

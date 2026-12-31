@@ -204,3 +204,79 @@ func TestRecover(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenAndRecover(t *testing.T) {
+
+	const ps = 4096
+	dir := t.TempDir()
+	walPath := path.Join(dir, "test.wal")
+
+	w := NewWriter(walPath)
+
+	write := func(r record) {
+		if _, err := w.Write(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page := func(lsn, id uint64, c byte) record {
+		r, err := newPageRecord(lsn, id, bytes.Repeat([]byte{c}, ps))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	write(page(1, 3, 'a'))
+	write(newCommitRecord(2))
+
+	w.close()
+	f, err := os.OpenFile(walPath, os.O_RDWR|os.O_APPEND, 0644)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.Write([]byte{4, 5, 6, 4, 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+
+	data, err := os.OpenFile(filepath.Join(dir, "data.db"), os.O_CREATE|os.O_RDWR, 0644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer data.Close()
+
+	if err := openAndRecover(walPath, data); err != nil {
+		t.Fatal(err)
+	}
+
+	w = NewWriter(walPath)
+	defer w.close()
+
+	write(page(3, 5, 'b'))
+	write(newCommitRecord(4))
+
+	if err := openAndRecover(walPath, data); err != nil {
+		t.Fatal(err)
+	}
+
+	info, err := data.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != 6*ps {
+		t.Fatalf("size: want %d, got %d", 6*ps, info.Size())
+	}
+
+	for id, c := range map[int64]byte{3: 'a', 5: 'b'} {
+		got := make([]byte, ps)
+		if _, err := data.ReadAt(got, id*ps); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, bytes.Repeat([]byte{c}, ps)) {
+			t.Fatalf("page %d mismatch", id)
+		}
+	}
+
+}
