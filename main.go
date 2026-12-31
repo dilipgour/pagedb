@@ -257,6 +257,8 @@ func recoverWal(wal io.Reader, data *os.File) error {
 
 func main() {
 
+	pagerMain()
+
 	// data := encode("set", "name")
 
 	// file := NewWriter()
@@ -283,5 +285,4 @@ func main() {
 
 	// fmt.Println(string(data.payload))
 
-	fmt.Println("hello")
 }
