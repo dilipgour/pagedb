@@ -26,11 +26,13 @@ func (p *pager) Sync() error {
 func openPager(path string) (*pager, error) {
 
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0644)
+	p := pager{}
 
 	if err != nil {
 
 		return nil, err
 	}
+	p.file = file
 
 	success := false
 
@@ -49,17 +51,20 @@ func openPager(path string) (*pager, error) {
 
 	var pageCount uint64 = 1
 	if info.Size() == 0 {
+		p.pageCount = pageCount
 
-		header := make([]byte, PAGE_SIZE)
-		magic := []byte(MAGIC)
-		copy(header[:4], magic)
-		binary.LittleEndian.PutUint64(header[4:12], 1)
+		err := p.WritePage(0, p.metaPage())
+		if err != nil {
+			success = false
+			return nil, err
+		}
 
-		_, err := file.Write(header)
+		err = p.file.Sync()
 
 		if err != nil {
-
+			success = false
 			return nil, err
+
 		}
 
 	} else {
@@ -67,22 +72,25 @@ func openPager(path string) (*pager, error) {
 		_, err := file.ReadAt(buf, 0)
 		if err != nil {
 
+			success = false
 			return nil, err
 		}
 
 		magic := string(buf[:4])
 
 		if magic != MAGIC {
+			success = false
 
 			return nil, ErrInvalidFile
 		}
 		pageCount = tou64(buf[4:])
+		p.pageCount = pageCount
 
 	}
 
 	success = true
 
-	return &pager{file: file, pageCount: pageCount}, err
+	return &p, err
 }
 
 func (p *pager) metaPage() []byte {
@@ -91,6 +99,14 @@ func (p *pager) metaPage() []byte {
 	copy(buf[:4], []byte(MAGIC))
 	binary.LittleEndian.PutUint64(buf[4:12], p.pageCount)
 	return buf
+
+}
+
+func (p *pager) Allocate() uint64 {
+	id := p.pageCount
+
+	p.pageCount++
+	return id
 
 }
 
