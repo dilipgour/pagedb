@@ -257,7 +257,8 @@ func recoverWal(wal io.Reader, data *os.File) error {
 
 func main() {
 
-	pagerMain()
+	// pagerMain()
+	leafmain()
 
 	// data := encode("set", "name")
 

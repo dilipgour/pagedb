@@ -65,7 +65,6 @@ func TestAllocate(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "data.db")
 	junk := filepath.Join(t.TempDir(), "junk.db")
 
-	// nakli chor: aisi file jo "PGDB" se shuru nahi hoti
 	err := os.WriteFile(junk, []byte("not starting with magic"), 0644)
 	if err != nil {
 		t.Fatal(err)
