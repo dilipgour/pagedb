@@ -22,34 +22,35 @@ func newLeaf() []byte {
 }
 
 // cell [header(4),slotpos(2)......,(2,2,key,val).....]
-
 func InsertLeaf(page []byte, key, val []byte) error {
-	celllen := len(key) + len(val) + 4
+	n := int(tou16(page[:2]))
+	cellStart := int(tou16(page[2:4]))
+	cellLen := 4 + len(key) + len(val)
+	idx, found := leafSearch(page, key)
 
-	numberOfSlots := tou16(page[:2])
-	cellstart := tou16(page[2:4])
-	headerlen := uint16(4)
-
-	free := (cellstart - headerlen) - numberOfSlots*2
-
-	if int(free) < celllen+2 {
+	need := cellLen
+	if !found {
+		need += 2
+	}
+	if cellStart-4-2*n < need {
 		return ErrPageFull
 	}
 
-	//putting data on right place
-	data := make([]byte, celllen)
-	binary.LittleEndian.PutUint16(data[:2], uint16(len(key)))
-	binary.LittleEndian.PutUint16(data[2:4], uint16(len(val)))
-	copy(data[4:4+len(key)], key)
-	copy(data[4+len(key):4+len(key)+len(val)], val)
-	copy(page[cellstart-uint16(celllen):cellstart], data)
+	cellStart -= cellLen
+	cell := page[cellStart : cellStart+cellLen]
+	binary.LittleEndian.PutUint16(cell[0:2], uint16(len(key)))
+	binary.LittleEndian.PutUint16(cell[2:4], uint16(len(val)))
+	copy(cell[4:], key)
+	copy(cell[4+len(key):], val)
 
-	//adjusting the headerdata and cellslot position
-	newCelstart := cellstart - uint16(celllen)
-	binary.LittleEndian.PutUint16(page[:2], numberOfSlots+1)
-	binary.LittleEndian.PutUint16(page[2:4], newCelstart)
-	binary.LittleEndian.PutUint16(page[numberOfSlots*2+4:numberOfSlots*2+4+2], newCelstart)
-
+	offset := 4 + 2*idx
+	if !found {
+		end := 4 + 2*n
+		copy(page[offset+2:end+2], page[offset:end])
+		binary.LittleEndian.PutUint16(page[:2], uint16(n+1))
+	}
+	binary.LittleEndian.PutUint16(page[offset:offset+2], uint16(cellStart))
+	binary.LittleEndian.PutUint16(page[2:4], uint16(cellStart))
 	return nil
 }
 
