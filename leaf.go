@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -73,6 +74,34 @@ func leafCell(page []byte, i uint16) (key, val []byte) {
 	val = page[slotcellstart+4+keylen : slotcellstart+4+keylen+vallen]
 
 	return key, val
+
+}
+
+func leafSearch(page, key []byte) (idx int, found bool) {
+
+	start := uint16(0)
+	end := tou16(page[:2])
+
+	for start < end {
+		mid := start + (end-start)/2
+
+		datakey, _ := leafCell(page, mid)
+
+		res := bytes.Compare(key, datakey)
+
+		if res == 0 {
+			return int(mid), true
+		}
+
+		if res < 0 {
+			end = mid
+		} else {
+			start = mid + 1
+		}
+
+	}
+
+	return int(start), false
 
 }
 func leafmain() {
